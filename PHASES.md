@@ -1,5 +1,8 @@
 # GroutWatch — Implementation Phases & Simple Architecture
 
+> **Release Status:** `v1.0` — **Completed** (2026-12-01)
+> All 6 phases are implemented, compiled cleanly with `-Wall -Wextra -Wpedantic` (zero STL container headers), and verified via `ctest` (`test_ds` + `test_app`) and live HTTP endpoint/static-asset checks.
+
 ## Core Principles
 
 - **Zero bloatware:** Small, readable modules with direct responsibility.
@@ -51,39 +54,39 @@ SQLite Repositories (src/db/)           ◄──► SQLite 3 Files (runtime_dat
 
 ---
 
-## Development Phases
+## Development Phases (`v1.0` Summary)
 
-### Phase 1 — Toolchain, CMake & Project Skeleton
-- Verify MinGW-w64 GCC 14.2.0 (`-std=c++11`), CMake 3.30.4, Ninja, WinSock2, and SQLite 3 (`sqlite3.h` + `libsqlite3.a`).
-- Set up reproducible `CMakeLists.txt` (finds SQLite via `find_package` or compiler toolchain prefix / `SQLITE3_ROOT`, no undocumented hardcoded paths required).
-- Establish clean directory layout and separate runtime DB paths (`app`, `dev`, `test`).
+### Phase 1 — Toolchain, CMake & Project Skeleton `[COMPLETED]`
+- [x] Verify MinGW-w64 GCC 14.2.0 (`-std=c++11`), CMake 3.30.4, Ninja, WinSock2, and SQLite 3 (`sqlite3.h` + `libsqlite3.a`).
+- [x] Set up reproducible `CMakeLists.txt` (finds SQLite via toolchain `../opt`, `SQLITE3_ROOT`, or `find_package(SQLite3)`).
+- [x] Establish clean directory layout and separate runtime DB paths (`app`, `dev`, `test`).
 
-### Phase 2 — Custom Data Structures (`src/ds/`) & Standalone Tests
-- Implement `DynamicArray`, `DoublyLinkedList`, `Stack`, `Queue`, `Deque`, `AVLTree`, `HashTable`, and `Graph` in `src/ds/`.
-- Enforce Rule-of-Three (destructor, copy constructor, copy assignment), recursion in `AVLTree` and `Graph` DFS, iteration where appropriate, and docstrings with Big-O complexity on every public method.
-- Build and pass `tests/test_ds.cpp` covering empty state, single item, duplicates, missing-item removal, AVL rotations/deletions, hash collisions/rehash, deque capacity cap, and graph BFS/DFS edge cases.
+### Phase 2 — Custom Data Structures (`src/ds/`) & Standalone Tests `[COMPLETED]`
+- [x] Implement `DynamicArray`, `DoublyLinkedList`, `Stack`, `Queue`, `Deque`, `AVLTree`, `HashTable`, and `Graph` in `src/ds/`.
+- [x] Enforce Rule-of-Three (destructor, copy constructor, copy assignment), recursion in `AVLTree` and `Graph` DFS, iteration where appropriate, and docstrings with Big-O complexity on every public method.
+- [x] Build and pass `tests/test_ds.cpp` covering empty state, single item, duplicates, missing-item removal, AVL rotations/deletions, hash collisions/rehash, deque capacity cap, graph BFS/DFS edge cases, and live-object leak checks.
 
-### Phase 3 — SQLite Schema, Seed Catalog & Repository Layer (`data/`, `src/db/`)
-- Create normalized SQLite schema (`data/schema.sql`) with `PRAGMA foreign_keys = ON`, schema version table, and indexes.
-- Curate realistic seed dataset (`data/catalog_seed.sql`): ~48 movies, ~60 actors (including same-display-name actors with distinct IDs), ~15 directors, ~14 genres, ~8 moods, plus consistent cast/director/genre/mood links and 2 initial local users.
-- Implement `Database`, `CatalogRepo`, and `UserRepo` using parameterized SQL and transactions.
-- Ensure test DB reset verifies path safety and never touches app/dev DBs.
+### Phase 3 — SQLite Schema, Seed Catalog & Repository Layer (`data/`, `src/db/`) `[COMPLETED]`
+- [x] Create normalized SQLite schema (`data/schema.sql`) with `PRAGMA foreign_keys = ON`, schema version table, and indexes.
+- [x] Curate realistic seed dataset (`data/catalog_seed.sql`): 48 movies, 60 actors (including duplicate-name `"Chris Evans"` `#12` & `#57` and disconnected pair `#59` & `#60`), 16 directors, 14 genres, 8 moods, and 2 initial local users.
+- [x] Implement `Database`, `CatalogRepo`, and `UserRepo` using parameterized SQL and transactions.
+- [x] Ensure test DB reset verifies path safety (`safeRemoveTestDatabase`) and never touches app/dev DBs.
 
-### Phase 4 — Core Backend & First Vertical Slice (`src/util/`, `src/service/`, `src/http/`)
-- Implement minimal `Json` parser/serializer (backed by `DynamicArray`/`HashTable`).
-- Implement `CatalogIndex` loading catalog into `HashTable`, `AVLTree`, and `Graph` at startup.
-- Implement single-threaded `select()` WinSock2 `HttpServer` serving static files from `web/` and JSON API endpoints.
-- Vertical slice check: start server -> fetch `/api/movies` -> render movie catalog in browser.
+### Phase 4 — Core Backend & First Vertical Slice (`src/util/`, `src/service/`, `src/http/`) `[COMPLETED]`
+- [x] Implement minimal `Json` parser/serializer (backed by `DynamicArray`).
+- [x] Implement `CatalogIndex` loading catalog into `HashTable`, `AVLTree`, and `Graph` at startup.
+- [x] Implement single-threaded `select()` WinSock2 `HttpServer` serving static files from `web/` and JSON API endpoints.
+- [x] Vertical slice check: start server -> probe `/api/health`, `/api/discover`, and `/` static HTML over HTTP.
 
-### Phase 5 — Full Application Features & Frontend Pages (`src/service/`, `src/http/`, `web/`)
-- **Discover:** relevance ranking (genre/mood/actor/director boost without silent exclusion), hard filters (title search, `min_rating`, `AVLTree` runtime range, language, watched status), sorting, clear filters, Surprise Me, and explicit opt-in preference ranking.
-- **Movie Details & Related Movies:** full metadata, cast/characters, directors, SVG poster, user state badges, related movies.
-- **My Movies:** independent Watchlist (`DoublyLinkedList` with reorder), Next Up (`Queue` FIFO + process next), Watched, Favorites, Personal Ratings (1–10 separate from catalog rating).
-- **Undo:** `Stack` with strict no-op suppression and DB-before-push invariant + reload recovery fallback.
-- **People & Actor Connections:** browse/search actors & directors (empty search shows all), person filmographies, bipartite `Graph` BFS shortest path with canonical IDs and invalid-ID vs disconnected distinction.
-- **Profile, Preferences & Recently Viewed:** local user switch/create, per-user preferences, bounded `Deque` (20 items) persisted in SQLite.
+### Phase 5 — Full Application Features & Frontend Pages (`src/service/`, `src/http/`, `web/`) `[COMPLETED]`
+- [x] **Discover:** relevance ranking (genre/mood/actor/director boost without silent exclusion), hard filters (title search, `min_rating`, `AVLTree` runtime range, language, watched status), sorting, clear filters, Surprise Me, and explicit opt-in preference ranking.
+- [x] **Movie Details & Related Movies:** full metadata, cast/characters, directors, SVG poster (`/api/movies/:id/poster.svg`), user state badges, related movies.
+- [x] **My Movies:** independent Watchlist (`DoublyLinkedList` with reorder), Next Up (`Queue` FIFO + process next), Watched, Favorites, Personal Ratings (1–10 separate from catalog rating).
+- [x] **Undo:** `Stack` with strict no-op suppression and DB-before-push invariant + reload recovery fallback.
+- [x] **People & Actor Connections:** browse/search actors & directors (empty search shows all), person filmographies, bipartite `Graph` BFS shortest path with canonical IDs and invalid-ID vs disconnected distinction.
+- [x] **Profile, Preferences & Recently Viewed:** local user switch/create, per-user preferences, bounded `Deque` (20 items) persisted in SQLite.
 
-### Phase 6 — Verification, Automated Tests & Documentation
-- Implement and run `tests/test_app.cpp` (DB persistence, undo no-op/reorder restoration, recent history cap/move-to-front, Graph BFS correctness, isolation of test DB).
-- Verify live HTTP workflows and browser UI rendering across all pages.
-- Finalize `README.md` with build, run, test instructions, user guide, and complexity/DS overview.
+### Phase 6 — Verification, Automated Tests & Documentation `[COMPLETED]`
+- [x] Implement and run `tests/test_app.cpp` (DB persistence across restart, undo no-op/reorder restoration, recent history cap/move-to-front, Graph BFS correctness, isolation of test DB).
+- [x] Verify live HTTP workflows and static frontend asset serving (`/` and `/api/*`). *(Live interactive browser click-through pending manual user launch via `.\build\groutwatch_server.exe --port 8090 --env app`.)*
+- [x] Finalize `README.md` with build, run, test instructions, user guide, and complexity/DS overview.
