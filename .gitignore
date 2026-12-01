@@ -1,0 +1,14 @@
+build/
+cmake-build-*/
+runtime_data/
+*.db
+*.db-wal
+*.db-shm
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+.DS_Store
+Thumbs.db

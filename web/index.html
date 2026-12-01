@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GroutWatch — Personalized Movie Discovery &amp; Tracking</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="brandHome" role="button" tabindex="0">
+        <span class="brand-mark">GW</span>
+        <div>
+          <div class="brand-title">GroutWatch</div>
+          <div class="brand-sub">Personalized Discovery &amp; Graph Explorer</div>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button class="nav-btn active" data-tab="discover">Discover</button>
+        <button class="nav-btn" data-tab="explore">Explore</button>
+        <button class="nav-btn" data-tab="mymovies">My Movies</button>
+        <button class="nav-btn" data-tab="people">People</button>
+        <button class="nav-btn" data-tab="connections">Connections</button>
+        <button class="nav-btn" data-tab="activity">Activity</button>
+        <button class="nav-btn" data-tab="profile">Profile</button>
+      </nav>
+
+      <div class="topbar-user">
+        <button id="undoBtn" class="btn btn-secondary btn-sm" title="Undo last collection action">
+          Undo <span id="undoCountBadge" class="badge">0</span>
+        </button>
+        <select id="activeUserSelect" aria-label="Active User"></select>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="view-discover" class="view active"></section>
+    <section id="view-explore" class="view"></section>
+    <section id="view-mymovies" class="view"></section>
+    <section id="view-people" class="view"></section>
+    <section id="view-connections" class="view"></section>
+    <section id="view-activity" class="view"></section>
+    <section id="view-profile" class="view"></section>
+  </main>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <button id="modalCloseBtn" class="modal-close" aria-label="Close modal">&times;</button>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script src="/api.js"></script>
+  <script src="/modals.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
