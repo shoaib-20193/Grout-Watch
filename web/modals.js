@@ -15,6 +15,13 @@ function showToast(message, kind = "ok") {
   setTimeout(() => { el.remove(); }, 3200);
 }
 
+function formatPersonSubline(country, birthYear, prefix = "") {
+  const parts = [];
+  if (country && String(country).trim()) parts.push(String(country).trim());
+  if (birthYear && Number(birthYear) > 0) parts.push((prefix ? prefix + " " : "") + birthYear);
+  return parts.join(", ");
+}
+
 const Modals = {
   open(html) {
     document.getElementById("modalBody").innerHTML = html;
@@ -25,9 +32,11 @@ const Modals = {
     document.getElementById("modalBody").innerHTML = "";
   },
 
-  async openMovie(movieId, onStateChange) {
+  async openMovie(movieId, onStateChange, recordView = true) {
     try {
-      await Api.recordRecent(movieId);
+      if (recordView) {
+        await Api.recordRecent(movieId);
+      }
       const data = await Api.getMovie(movieId);
       const m = data.movie;
       const st = m.user_state;
@@ -38,15 +47,21 @@ const Modals = {
         `<button class="chip" data-open-director="${d.id}">${esc(d.name)}</button>`
       ).join(" ");
 
-      const castHtml = m.cast.map(c => `
-        <div class="list-row">
-          <div class="list-row-main" data-open-actor="${c.actor_id}">
-            <strong>${esc(c.actor_name)}</strong>
-            <span class="movie-meta">as ${esc(c.character_name || "Cast")} (${esc(c.country || "")}${c.birth_year ? ", " + c.birth_year : ""})</span>
+      const castHtml = m.cast.map(c => {
+        const sub = formatPersonSubline(c.country, c.birth_year);
+        const charPart = c.character_name ? `as ${esc(c.character_name)}` : "";
+        const subPart = sub ? `(${esc(sub)})` : "";
+        const detailLine = [charPart, subPart].filter(Boolean).join(" ");
+        return `
+          <div class="list-row">
+            <div class="list-row-main" data-open-actor="${c.actor_id}">
+              <strong>${esc(c.actor_name)}</strong>
+              ${detailLine ? `<span class="movie-meta">${detailLine}</span>` : ""}
+            </div>
+            <span class="badge">ID #${c.actor_id}</span>
           </div>
-          <span class="badge">ID #${c.actor_id}</span>
-        </div>
-      `).join("");
+        `;
+      }).join("");
 
       const relatedHtml = (m.related_movies || []).map(rm => `
         <div class="person-card" data-open-movie="${rm.id}">
@@ -103,36 +118,29 @@ const Modals = {
       `);
 
       const body = document.getElementById("modalBody");
-      body.querySelector("#mdWatchlistBtn").onclick = async () => {
-        const res = st.in_watchlist ? await Api.removeWatchlist(m.id) : await Api.addWatchlist(m.id);
-        showToast(res.message);
-        await this.openMovie(m.id, onStateChange);
-        if (onStateChange) onStateChange(res.undo_depth);
+      const runAction = async (fn) => {
+        try {
+          const res = await fn();
+          showToast(res.message);
+          if (typeof updateUndoBadge === "function") updateUndoBadge(res.undo_depth);
+          await this.openMovie(m.id, onStateChange, false);
+          if (onStateChange) await onStateChange(res.undo_depth);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
       };
-      body.querySelector("#mdNextUpBtn").onclick = async () => {
-        const res = st.in_next_up ? await Api.removeNextUp(m.id) : await Api.enqueueNextUp(m.id);
-        showToast(res.message);
-        await this.openMovie(m.id, onStateChange);
-        if (onStateChange) onStateChange(res.undo_depth);
-      };
-      body.querySelector("#mdWatchedBtn").onclick = async () => {
-        const res = await Api.setWatched(m.id, !st.is_watched);
-        showToast(res.message);
-        await this.openMovie(m.id, onStateChange);
-        if (onStateChange) onStateChange(res.undo_depth);
-      };
-      body.querySelector("#mdFavBtn").onclick = async () => {
-        const res = await Api.setFavorite(m.id, !st.is_favorite);
-        showToast(res.message);
-        await this.openMovie(m.id, onStateChange);
-        if (onStateChange) onStateChange(res.undo_depth);
-      };
-      body.querySelector("#mdRatingSelect").onchange = async (e) => {
+
+      body.querySelector("#mdWatchlistBtn").onclick = () =>
+        runAction(() => (st.in_watchlist ? Api.removeWatchlist(m.id) : Api.addWatchlist(m.id)));
+      body.querySelector("#mdNextUpBtn").onclick = () =>
+        runAction(() => (st.in_next_up ? Api.removeNextUp(m.id) : Api.enqueueNextUp(m.id)));
+      body.querySelector("#mdWatchedBtn").onclick = () =>
+        runAction(() => Api.setWatched(m.id, !st.is_watched));
+      body.querySelector("#mdFavBtn").onclick = () =>
+        runAction(() => Api.setFavorite(m.id, !st.is_favorite));
+      body.querySelector("#mdRatingSelect").onchange = (e) => {
         const val = e.target.value ? Number(e.target.value) : null;
-        const res = await Api.setRating(m.id, val);
-        showToast(res.message);
-        await this.openMovie(m.id, onStateChange);
-        if (onStateChange) onStateChange(res.undo_depth);
+        runAction(() => Api.setRating(m.id, val));
       };
       body.querySelectorAll("[data-open-actor]").forEach(el => {
         el.onclick = () => this.openPerson("actor", Number(el.dataset.openActor), onStateChange);
@@ -141,9 +149,9 @@ const Modals = {
         el.onclick = () => this.openPerson("director", Number(el.dataset.openDirector), onStateChange);
       });
       body.querySelectorAll("[data-open-movie]").forEach(el => {
-        el.onclick = () => this.openMovie(Number(el.dataset.openMovie), onStateChange);
+        el.onclick = () => this.openMovie(Number(el.dataset.openMovie), onStateChange, true);
       });
-      if (onStateChange) onStateChange();
+      if (recordView && onStateChange) await onStateChange();
     } catch (err) {
       showToast(err.message, "error");
     }
@@ -153,11 +161,12 @@ const Modals = {
     try {
       const data = role === "director" ? await Api.getDirector(id) : await Api.getActor(id);
       const p = data.person;
+      const metaSub = formatPersonSubline(p.country, p.birth_year, "Born");
       const filmsHtml = (p.filmography || []).map(f => `
         <div class="list-row">
           <div class="list-row-main" data-open-movie="${f.movie_id}">
             <strong>${esc(f.movie_title)}</strong>
-            <span class="movie-meta">${f.release_year} • ★ ${f.catalog_rating} • ${esc(f.role_detail)}</span>
+            <span class="movie-meta">${f.release_year} • ★ ${f.catalog_rating}${f.role_detail ? " • " + esc(f.role_detail) : ""}</span>
           </div>
           <button class="btn btn-sm btn-secondary" data-open-movie="${f.movie_id}">Open Movie</button>
         </div>
@@ -167,15 +176,15 @@ const Modals = {
         <div style="margin-bottom:14px;">
           <span class="badge badge-blue">${p.role === "director" ? "Director" : "Actor"} #${p.id}</span>
           <h2 style="margin:8px 0 4px;">${esc(p.name)}</h2>
-          <div class="movie-meta">${esc(p.country || "Unknown")}${p.birth_year ? " • Born " + p.birth_year : ""}</div>
-          <p style="margin-top:10px;">${esc(p.bio || "")}</p>
+          ${metaSub ? `<div class="movie-meta">${esc(metaSub)}</div>` : ""}
+          ${p.bio ? `<p style="margin-top:10px;">${esc(p.bio)}</p>` : ""}
         </div>
         <h3 class="panel-title">Filmography (${(p.filmography || []).length})</h3>
         <div class="list-stack">${filmsHtml || "<div class='movie-meta'>No movies recorded.</div>"}</div>
       `);
 
       document.getElementById("modalBody").querySelectorAll("[data-open-movie]").forEach(el => {
-        el.onclick = () => this.openMovie(Number(el.dataset.openMovie), onStateChange);
+        el.onclick = () => this.openMovie(Number(el.dataset.openMovie), onStateChange, true);
       });
     } catch (err) {
       showToast(err.message, "error");

@@ -219,6 +219,34 @@ void Database::initializeSchemaAndSeed(const std::string& schemaFilePath, const 
     }
 }
 
+bool Database::applyIdempotentCatalog(const std::string& expansionFilePath) {
+    if (expansionFilePath.empty()) {
+        return false;
+    }
+    std::ifstream probe(expansionFilePath.c_str(), std::ios::in | std::ios::binary);
+    if (!probe.is_open()) {
+        return false;
+    }
+    std::ostringstream oss;
+    oss << probe.rdbuf();
+    std::string sql = oss.str();
+    if (sql.empty()) {
+        return false;
+    }
+
+    execScript("PRAGMA foreign_keys = ON;");
+    Transaction tx(db_);
+    execScript(sql);
+    {
+        Statement fkCheck(db_, "PRAGMA foreign_key_check;");
+        if (fkCheck.stepRow()) {
+            throw std::runtime_error("Foreign key check failed after catalog import");
+        }
+    }
+    tx.commit();
+    return true;
+}
+
 sqlite3* Database::handle() const {
     return db_;
 }

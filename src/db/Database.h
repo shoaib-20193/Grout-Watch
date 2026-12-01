@@ -75,6 +75,10 @@ public:
     // Initializes schema from schemaFilePath and seeds catalog from seedFilePath if movies table is empty.
     void initializeSchemaAndSeed(const std::string& schemaFilePath, const std::string& seedFilePath);
 
+    // Applies an idempotent catalog SQL file inside a transaction and checks foreign key integrity.
+    // Returns false if filePath does not exist or is empty.
+    bool applyIdempotentCatalog(const std::string& expansionFilePath);
+
     // Executes raw SQL script (e.g. schema/seed loaded from file).
     void execScript(const std::string& sql);
 

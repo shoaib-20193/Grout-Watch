@@ -160,6 +160,24 @@ std::string xmlEscape(const std::string& s) {
     return out;
 }
 
+std::string truncateUtf8(const std::string& s, size_t maxChars) {
+    size_t count = 0;
+    size_t i = 0;
+    while (i < s.size() && count < maxChars) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t step = 1;
+        if ((c & 0x80) == 0) step = 1;
+        else if ((c & 0xE0) == 0xC0) step = 2;
+        else if ((c & 0xF0) == 0xE0) step = 3;
+        else if ((c & 0xF8) == 0xF0) step = 4;
+        if (i + step > s.size()) break;
+        i += step;
+        ++count;
+    }
+    if (i >= s.size()) return s;
+    return s.substr(0, i) + "...";
+}
+
 HttpResponse buildPosterSvg(const model::Movie& m, const service::CatalogIndex& catalog) {
     std::string primaryGenre = "Cinema";
     if (!m.genreIds.empty()) {
@@ -189,7 +207,7 @@ HttpResponse buildPosterSvg(const model::Movie& m, const service::CatalogIndex& 
         << "<text x=\"24\" y=\"315\" fill=\"rgba(255,255,255,0.72)\" font-family=\"Segoe UI,sans-serif\" font-size=\"13\">"
         << m.releaseYear << " • " << m.runtimeMinutes << "m</text>"
         << "<text x=\"24\" y=\"352\" fill=\"#ffffff\" font-family=\"Segoe UI,sans-serif\" font-size=\"22\" font-weight=\"700\">"
-        << xmlEscape(m.title.size() > 22 ? m.title.substr(0, 20) + "..." : m.title) << "</text>"
+        << xmlEscape(truncateUtf8(m.title, 21)) << "</text>"
         << "<text x=\"24\" y=\"384\" fill=\"rgba(255,255,255,0.75)\" font-family=\"Segoe UI,sans-serif\" font-size=\"13\">"
         << xmlEscape(directorLine) << "</text>"
         << "<text x=\"24\" y=\"416\" fill=\"rgba(255,255,255,0.48)\" font-family=\"Segoe UI,sans-serif\" font-size=\"11\" letter-spacing=\"2\">GROUTWATCH</text>"

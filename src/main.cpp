@@ -21,6 +21,8 @@ int main(int argc, char* argv[]) {
     std::string webDir = "web";
     std::string schemaPath = "data/schema.sql";
     std::string seedPath = "data/catalog_seed.sql";
+    std::string expansionPath = "data/catalog_expansion.sql";
+    std::string importOnlyPath = "";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -38,8 +40,12 @@ int main(int argc, char* argv[]) {
             schemaPath = argv[++i];
         } else if (arg == "--seed" && i + 1 < argc) {
             seedPath = argv[++i];
+        } else if (arg == "--expansion" && i + 1 < argc) {
+            expansionPath = argv[++i];
+        } else if (arg == "--import" && i + 1 < argc) {
+            importOnlyPath = argv[++i];
         } else if (arg == "--help") {
-            std::cout << "Usage: groutwatch_server [--port 8090] [--env app|dev|test] [--db path] [--web dir]\n";
+            std::cout << "Usage: groutwatch_server [--port 8090] [--env app|dev|test] [--db path] [--web dir] [--import file]\n";
             return 0;
         }
     }
@@ -54,6 +60,26 @@ int main(int argc, char* argv[]) {
         gw::db::Database database;
         database.open(dbPath);
         database.initializeSchemaAndSeed(schemaPath, seedPath);
+
+        if (!importOnlyPath.empty()) {
+            bool applied = database.applyIdempotentCatalog(importOnlyPath);
+            if (!applied) {
+                std::cerr << "Import file not found or empty: " << importOnlyPath << "\n";
+                return 1;
+            }
+            gw::db::CatalogRepo catRepo(database);
+            gw::service::CatalogIndex idx;
+            idx.loadFromRepo(catRepo);
+            std::cout << "Idempotent import succeeded: " << importOnlyPath << "\n"
+                      << "  Catalog totals -> movies: " << idx.allMovies().size()
+                      << ", actors: " << idx.allActors().size()
+                      << ", directors: " << idx.allDirectors().size()
+                      << ", genres: " << idx.allGenres().size()
+                      << ", moods: " << idx.allMoods().size() << "\n";
+            return 0;
+        }
+
+        database.applyIdempotentCatalog(expansionPath);
 
         gw::db::CatalogRepo catalogRepo(database);
         gw::db::UserRepo userRepo(database);

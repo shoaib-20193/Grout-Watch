@@ -1,11 +1,13 @@
+const VALID_TABS = ["discover", "explore", "mymovies", "people", "connections", "activity", "profile"];
+
 const State = {
   activeTab: "discover",
   metadata: { genres: [], moods: [], actors: [], directors: [], languages: [] },
   users: [],
   activeUserId: 1,
-  profile: null,
-  preferences: null,
   undoDepth: 0,
+  discoverReqId: 0,
+  peopleReqId: 0,
   discoverFilter: {
     q: "",
     genres: [],
@@ -23,6 +25,14 @@ const State = {
   peopleQuery: "",
   myMoviesTab: "watchlist"
 };
+
+function formatActorOptionLabel(a) {
+  const parts = [];
+  if (a.country) parts.push(a.country);
+  if (a.birth_year && a.birth_year > 0) parts.push(String(a.birth_year));
+  const detail = parts.length ? ` — ${parts.join(", ")}` : "";
+  return `${a.name}${detail} [ID #${a.id}]`;
+}
 
 function updateUndoBadge(depth) {
   if (typeof depth === "number") State.undoDepth = depth;
@@ -72,24 +82,23 @@ function renderMovieCard(m, onRefresh) {
     });
   });
 
-  card.querySelector('[data-act="wl"]').onclick = async () => {
-    const res = st.in_watchlist ? await Api.removeWatchlist(m.id) : await Api.addWatchlist(m.id);
-    updateUndoBadge(res.undo_depth);
-    showToast(res.message);
-    await onRefresh();
+  const handleCardAction = async (fn) => {
+    try {
+      const res = await fn();
+      updateUndoBadge(res.undo_depth);
+      showToast(res.message);
+      await onRefresh();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
-  card.querySelector('[data-act="nu"]').onclick = async () => {
-    const res = st.in_next_up ? await Api.removeNextUp(m.id) : await Api.enqueueNextUp(m.id);
-    updateUndoBadge(res.undo_depth);
-    showToast(res.message);
-    await onRefresh();
-  };
-  card.querySelector('[data-act="fav"]').onclick = async () => {
-    const res = await Api.setFavorite(m.id, !st.is_favorite);
-    updateUndoBadge(res.undo_depth);
-    showToast(res.message);
-    await onRefresh();
-  };
+
+  card.querySelector('[data-act="wl"]').onclick = () =>
+    handleCardAction(() => (st.in_watchlist ? Api.removeWatchlist(m.id) : Api.addWatchlist(m.id)));
+  card.querySelector('[data-act="nu"]').onclick = () =>
+    handleCardAction(() => (st.in_next_up ? Api.removeNextUp(m.id) : Api.enqueueNextUp(m.id)));
+  card.querySelector('[data-act="fav"]').onclick = () =>
+    handleCardAction(() => Api.setFavorite(m.id, !st.is_favorite));
 
   return card;
 }
@@ -126,11 +135,19 @@ async function renderDiscover() {
     .concat(State.metadata.languages.map(l => `<option value="${esc(l)}" ${f.language === l ? "selected" : ""}>${esc(l)}</option>`))
     .join("");
   const actorOptions = [`<option value="">Any Actor (Ranking Boost)</option>`]
-    .concat(State.metadata.actors.map(a => `<option value="${a.id}" ${f.actors[0] === a.id ? "selected" : ""}>${esc(a.name)} (${a.country} #${a.id})</option>`))
+    .concat(State.metadata.actors.map(a =>
+      `<option value="${a.id}" ${f.actors.length === 1 && f.actors[0] === a.id ? "selected" : ""}>${esc(formatActorOptionLabel(a))}</option>`
+    ))
     .join("");
   const dirOptions = [`<option value="">Any Director (Ranking Boost)</option>`]
-    .concat(State.metadata.directors.map(d => `<option value="${d.id}" ${f.directors[0] === d.id ? "selected" : ""}>${esc(d.name)}</option>`))
+    .concat(State.metadata.directors.map(d =>
+      `<option value="${d.id}" ${f.directors.length === 1 && f.directors[0] === d.id ? "selected" : ""}>${esc(d.name)}</option>`
+    ))
     .join("");
+
+  const multiPrefNote = (f.actors.length > 1 || f.directors.length > 1)
+    ? `<div class="movie-meta" style="margin-bottom:8px;">Active multi-person ranking boost: ${f.actors.length} actor(s), ${f.directors.length} director(s).</div>`
+    : "";
 
   root.innerHTML = `
     <div class="page-header">
@@ -154,7 +171,7 @@ async function renderDiscover() {
           <input id="fMinRating" type="number" min="0" max="10" step="0.1" value="${esc(f.min_rating)}" placeholder="e.g. 7.5" />
         </label>
         <label class="field">Min Runtime (min)
-          <input id="fMinRuntime" type="number" min="1" max="400" value="${esc(f.min_runtime)}" placeholder="e.g. 90" />
+          <input id="fMinRuntime" type="number" min="0" max="400" value="${esc(f.min_runtime)}" placeholder="e.g. 90" />
         </label>
         <label class="field">Max Runtime (min)
           <input id="fMaxRuntime" type="number" min="1" max="400" value="${esc(f.max_runtime)}" placeholder="e.g. 150" />
@@ -188,7 +205,7 @@ async function renderDiscover() {
           <select id="fDirector">${dirOptions}</select>
         </label>
       </div>
-
+      ${multiPrefNote}
       <div style="margin-bottom:10px;">
         <div class="movie-meta" style="margin-bottom:5px;">Genres (OR boost ranking):</div>
         <div class="chip-group">${genreChips}</div>
@@ -205,12 +222,15 @@ async function renderDiscover() {
   `;
 
   const loadResults = async () => {
+    const reqId = ++State.discoverReqId;
     const errDiv = document.getElementById("discoverError");
     const grid = document.getElementById("discoverGrid");
     const count = document.getElementById("discoverCount");
+    if (!errDiv || !grid || !count) return;
     errDiv.innerHTML = "";
     try {
       const data = await Api.discover(buildDiscoverParams());
+      if (reqId !== State.discoverReqId) return;
       count.textContent = `Showing ${data.total} movie${data.total === 1 ? "" : "s"}`;
       grid.innerHTML = "";
       if (data.movies.length === 0) {
@@ -219,15 +239,17 @@ async function renderDiscover() {
       }
       data.movies.forEach(mv => grid.appendChild(renderMovieCard(mv, loadResults)));
     } catch (err) {
+      if (reqId !== State.discoverReqId) return;
+      count.textContent = "";
       errDiv.innerHTML = `<div class="error-banner">${esc(err.message)}</div>`;
       grid.innerHTML = "";
     }
   };
 
   root.querySelector("#fSearch").oninput = (e) => { f.q = e.target.value; loadResults(); };
-  root.querySelector("#fMinRating").onchange = (e) => { f.min_rating = e.target.value; loadResults(); };
-  root.querySelector("#fMinRuntime").onchange = (e) => { f.min_runtime = e.target.value; loadResults(); };
-  root.querySelector("#fMaxRuntime").onchange = (e) => { f.max_runtime = e.target.value; loadResults(); };
+  root.querySelector("#fMinRating").oninput = (e) => { f.min_rating = e.target.value; loadResults(); };
+  root.querySelector("#fMinRuntime").oninput = (e) => { f.min_runtime = e.target.value; loadResults(); };
+  root.querySelector("#fMaxRuntime").oninput = (e) => { f.max_runtime = e.target.value; loadResults(); };
   root.querySelector("#fLang").onchange = (e) => { f.language = e.target.value; loadResults(); };
   root.querySelector("#fWatched").onchange = (e) => { f.watched = e.target.value; loadResults(); };
   root.querySelector("#fSort").onchange = (e) => { f.sort = e.target.value; loadResults(); };
@@ -261,16 +283,20 @@ async function renderDiscover() {
   };
 
   root.querySelector("#applySavedPrefsBtn").onclick = async () => {
-    const prof = await Api.getProfile();
-    const prefs = prof.preferences;
-    State.discoverFilter.genres = [...(prefs.preferred_genre_ids || [])];
-    State.discoverFilter.moods = [...(prefs.preferred_mood_ids || [])];
-    State.discoverFilter.actors = [...(prefs.preferred_actor_ids || [])];
-    State.discoverFilter.directors = [...(prefs.preferred_director_ids || [])];
-    State.discoverFilter.min_rating = prefs.default_min_rating != null ? String(prefs.default_min_rating) : "";
-    State.discoverFilter.max_runtime = prefs.default_max_runtime != null ? String(prefs.default_max_runtime) : "";
-    showToast("Applied your saved preferences to Discover controls");
-    renderDiscover();
+    try {
+      const prof = await Api.getProfile();
+      const prefs = prof.preferences;
+      State.discoverFilter.genres = [...(prefs.preferred_genre_ids || [])];
+      State.discoverFilter.moods = [...(prefs.preferred_mood_ids || [])];
+      State.discoverFilter.actors = [...(prefs.preferred_actor_ids || [])];
+      State.discoverFilter.directors = [...(prefs.preferred_director_ids || [])];
+      State.discoverFilter.min_rating = prefs.default_min_rating != null ? String(prefs.default_min_rating) : "";
+      State.discoverFilter.max_runtime = prefs.default_max_runtime != null ? String(prefs.default_max_runtime) : "";
+      showToast("Applied your saved preferences to Discover controls");
+      renderDiscover();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
 
   root.querySelector("#surpriseBtn").onclick = async () => {
@@ -345,6 +371,17 @@ async function renderMyMovies() {
     b.onclick = () => { State.myMoviesTab = b.dataset.mtab; renderMyMovies(); };
   });
 
+  const runMut = async (fn) => {
+    try {
+      const res = await fn();
+      updateUndoBadge(res.undo_depth);
+      showToast(res.message);
+      await renderMyMovies();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
   const body = document.getElementById("myMoviesBody");
 
   if (tab === "watchlist") {
@@ -372,24 +409,9 @@ async function renderMyMovies() {
         </div>
       `;
       row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderMyMovies);
-      row.querySelector("[data-up]").onclick = async () => {
-        const res = await Api.reorderWatchlist(m.id, idx - 1);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
-      row.querySelector("[data-down]").onclick = async () => {
-        const res = await Api.reorderWatchlist(m.id, idx + 1);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
-      row.querySelector("[data-rem]").onclick = async () => {
-        const res = await Api.removeWatchlist(m.id);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
+      row.querySelector("[data-up]").onclick = () => runMut(() => Api.reorderWatchlist(m.id, idx - 1));
+      row.querySelector("[data-down]").onclick = () => runMut(() => Api.reorderWatchlist(m.id, idx + 1));
+      row.querySelector("[data-rem]").onclick = () => runMut(() => Api.removeWatchlist(m.id));
       stack.appendChild(row);
     });
   } else if (tab === "next_up") {
@@ -401,11 +423,15 @@ async function renderMyMovies() {
       <div id="nuStack" class="list-stack"></div>
     `;
     document.getElementById("processNextBtn").onclick = async () => {
-      const res = await Api.processNextUp();
-      updateUndoBadge(res.undo_depth);
-      const title = res.processed_movie ? res.processed_movie.title : "movie";
-      showToast(`Processed from Next Up: ${title}`);
-      renderMyMovies();
+      try {
+        const res = await Api.processNextUp();
+        updateUndoBadge(res.undo_depth);
+        const title = res.processed_movie ? res.processed_movie.title : "movie";
+        showToast(`Processed from Next Up: ${title}`);
+        await renderMyMovies();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     };
     const stack = document.getElementById("nuStack");
     if (data.next_up.length === 0) {
@@ -426,12 +452,7 @@ async function renderMyMovies() {
         <button class="btn btn-sm btn-danger" data-rem="${m.id}">Remove</button>
       `;
       row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderMyMovies);
-      row.querySelector("[data-rem]").onclick = async () => {
-        const res = await Api.removeNextUp(m.id);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
+      row.querySelector("[data-rem]").onclick = () => runMut(() => Api.removeNextUp(m.id));
       stack.appendChild(row);
     });
   } else if (tab === "watched") {
@@ -452,12 +473,7 @@ async function renderMyMovies() {
         <button class="btn btn-sm btn-danger" data-unwatch="${m.id}">Mark Unwatched</button>
       `;
       row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderMyMovies);
-      row.querySelector("[data-unwatch]").onclick = async () => {
-        const res = await Api.setWatched(m.id, false);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
+      row.querySelector("[data-unwatch]").onclick = () => runMut(() => Api.setWatched(m.id, false));
       stack.appendChild(row);
     });
   } else if (tab === "favorites") {
@@ -478,12 +494,7 @@ async function renderMyMovies() {
         <button class="btn btn-sm btn-danger" data-unfav="${m.id}">Remove Favorite</button>
       `;
       row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderMyMovies);
-      row.querySelector("[data-unfav]").onclick = async () => {
-        const res = await Api.setFavorite(m.id, false);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
-      };
+      row.querySelector("[data-unfav]").onclick = () => runMut(() => Api.setFavorite(m.id, false));
       stack.appendChild(row);
     });
   } else {
@@ -512,12 +523,9 @@ async function renderMyMovies() {
         </div>
       `;
       row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderMyMovies);
-      row.querySelector("[data-rate]").onchange = async (e) => {
+      row.querySelector("[data-rate]").onchange = (e) => {
         const val = e.target.value ? Number(e.target.value) : null;
-        const res = await Api.setRating(m.id, val);
-        updateUndoBadge(res.undo_depth);
-        showToast(res.message);
-        renderMyMovies();
+        runMut(() => Api.setRating(m.id, val));
       };
       stack.appendChild(row);
     });
@@ -543,28 +551,41 @@ async function renderPeople() {
   `;
 
   const loadPeople = async () => {
-    const data = await Api.getPeople(State.peopleTab, State.peopleQuery);
-    document.getElementById("peopleCount").textContent = `Showing ${data.total} ${State.peopleTab}`;
+    const reqId = ++State.peopleReqId;
+    const countEl = document.getElementById("peopleCount");
     const grid = document.getElementById("peopleGrid");
-    grid.innerHTML = "";
-    if (data.people.length === 0) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No matching ${State.peopleTab} found.</div>`;
-      return;
+    if (!countEl || !grid) return;
+    try {
+      const data = await Api.getPeople(State.peopleTab, State.peopleQuery);
+      if (reqId !== State.peopleReqId) return;
+      countEl.textContent = `Showing ${data.total} ${State.peopleTab}`;
+      grid.innerHTML = "";
+      if (data.people.length === 0) {
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No matching ${State.peopleTab} found.</div>`;
+        return;
+      }
+      data.people.forEach(p => {
+        const card = document.createElement("div");
+        card.className = "person-card";
+        const metaParts = [];
+        if (p.country) metaParts.push(p.country);
+        if (p.birth_year && p.birth_year > 0) metaParts.push("b. " + p.birth_year);
+        metaParts.push(`${p.movie_count} film${p.movie_count === 1 ? "" : "s"}`);
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${esc(p.name)}</strong>
+            <span class="badge">#${p.id}</span>
+          </div>
+          <div class="movie-meta" style="margin:4px 0;">${esc(metaParts.join(" • "))}</div>
+          ${p.bio ? `<div class="movie-meta">${esc(p.bio)}</div>` : ""}
+        `;
+        card.onclick = () => Modals.openPerson(p.role, p.id, () => {});
+        grid.appendChild(card);
+      });
+    } catch (err) {
+      if (reqId !== State.peopleReqId) return;
+      grid.innerHTML = `<div class="error-banner" style="grid-column:1/-1;">${esc(err.message)}</div>`;
     }
-    data.people.forEach(p => {
-      const card = document.createElement("div");
-      card.className = "person-card";
-      card.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong>${esc(p.name)}</strong>
-          <span class="badge">#${p.id}</span>
-        </div>
-        <div class="movie-meta" style="margin:4px 0;">${esc(p.country || "Unknown")}${p.birth_year ? " • b. " + p.birth_year : ""} • ${p.movie_count} film${p.movie_count === 1 ? "" : "s"}</div>
-        <div class="movie-meta">${esc(p.bio || "")}</div>
-      `;
-      card.onclick = () => Modals.openPerson(p.role, p.id, () => {});
-      grid.appendChild(card);
-    });
   };
 
   document.getElementById("pActorsBtn").onclick = () => { State.peopleTab = "actors"; renderPeople(); };
@@ -576,9 +597,18 @@ async function renderPeople() {
 
 async function renderConnections() {
   const root = document.getElementById("view-connections");
-  const actorOpts = State.metadata.actors.map(a =>
-    `<option value="${a.id}">${esc(a.name)} — ${esc(a.country)} (${a.birth_year}) [ID #${a.id}]</option>`
-  ).join("");
+  const buildActorOptions = (filterText, selectedId) => {
+    const q = filterText.trim().toLowerCase();
+    const filtered = q
+      ? State.metadata.actors.filter(a => a.name.toLowerCase().includes(q) || String(a.id) === q)
+      : State.metadata.actors;
+    if (filtered.length === 0) {
+      return `<option value="">No matching actors</option>`;
+    }
+    return filtered.map(a =>
+      `<option value="${a.id}" ${String(a.id) === String(selectedId) ? "selected" : ""}>${esc(formatActorOptionLabel(a))}</option>`
+    ).join("");
+  };
 
   root.innerHTML = `
     <div class="page-header">
@@ -590,12 +620,24 @@ async function renderConnections() {
 
     <div class="panel">
       <div class="form-grid" style="margin-bottom:12px;">
-        <label class="field">Actor A (Canonical ID)
-          <select id="connA">${actorOpts}</select>
-        </label>
-        <label class="field">Actor B (Canonical ID)
-          <select id="connB">${actorOpts}</select>
-        </label>
+        <div class="field">
+          <label class="field">Filter Actor A
+            <input id="connFilterA" type="text" placeholder="Type name or ID..." />
+          </label>
+          <select id="connA"></select>
+          <label class="field" style="margin-top:4px;">Or Canonical ID A
+            <input id="connIdA" type="number" value="1" />
+          </label>
+        </div>
+        <div class="field">
+          <label class="field">Filter Actor B
+            <input id="connFilterB" type="text" placeholder="Type name or ID..." />
+          </label>
+          <select id="connB"></select>
+          <label class="field" style="margin-top:4px;">Or Canonical ID B
+            <input id="connIdB" type="number" value="24" />
+          </label>
+        </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <button id="findConnBtn" class="btn">Find Shortest Connection</button>
@@ -607,17 +649,33 @@ async function renderConnections() {
     <div id="connResult"></div>
   `;
 
+  const filterA = document.getElementById("connFilterA");
+  const filterB = document.getElementById("connFilterB");
   const selA = document.getElementById("connA");
   const selB = document.getElementById("connB");
-  if (State.metadata.actors.length > 23) {
-    selA.value = "1";
-    selB.value = "24";
-  }
+  const idA = document.getElementById("connIdA");
+  const idB = document.getElementById("connIdB");
+
+  selA.innerHTML = buildActorOptions("", "1");
+  selB.innerHTML = buildActorOptions("", State.metadata.actors.length > 23 ? "24" : "1");
+  idA.value = selA.value;
+  idB.value = selB.value;
+
+  filterA.oninput = () => {
+    selA.innerHTML = buildActorOptions(filterA.value, idA.value);
+    if (selA.value) idA.value = selA.value;
+  };
+  filterB.oninput = () => {
+    selB.innerHTML = buildActorOptions(filterB.value, idB.value);
+    if (selB.value) idB.value = selB.value;
+  };
+  selA.onchange = () => { idA.value = selA.value; };
+  selB.onchange = () => { idB.value = selB.value; };
 
   const runQuery = async () => {
     const out = document.getElementById("connResult");
     try {
-      const data = await Api.getConnection(selA.value, selB.value);
+      const data = await Api.getConnection(idA.value.trim(), idB.value.trim());
       if (!data.connected) {
         out.innerHTML = `
           <div class="panel">
@@ -658,8 +716,20 @@ async function renderConnections() {
   };
 
   document.getElementById("findConnBtn").onclick = runQuery;
-  document.getElementById("demoSameNameBtn").onclick = () => { selA.value = "12"; selB.value = "57"; runQuery(); };
-  document.getElementById("demoDisconnectedBtn").onclick = () => { selA.value = "1"; selB.value = "59"; runQuery(); };
+  document.getElementById("demoSameNameBtn").onclick = () => {
+    filterA.value = ""; filterB.value = "";
+    selA.innerHTML = buildActorOptions("", "12");
+    selB.innerHTML = buildActorOptions("", "57");
+    idA.value = "12"; idB.value = "57";
+    runQuery();
+  };
+  document.getElementById("demoDisconnectedBtn").onclick = () => {
+    filterA.value = ""; filterB.value = "";
+    selA.innerHTML = buildActorOptions("", "1");
+    selB.innerHTML = buildActorOptions("", "59");
+    idA.value = "1"; idB.value = "59";
+    runQuery();
+  };
   await runQuery();
 }
 
@@ -678,9 +748,13 @@ async function renderActivity() {
   `;
 
   document.getElementById("clearRecentBtn").onclick = async () => {
-    const res = await Api.clearRecent();
-    showToast(res.message);
-    renderActivity();
+    try {
+      const res = await Api.clearRecent();
+      showToast(res.message);
+      await renderActivity();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
 
   const panel = document.getElementById("recentPanel");
@@ -707,9 +781,13 @@ async function renderActivity() {
     `;
     row.querySelector("[data-open]").onclick = () => Modals.openMovie(m.id, renderActivity);
     row.querySelector("[data-del]").onclick = async () => {
-      const res = await Api.deleteRecent(m.id);
-      showToast(res.message);
-      renderActivity();
+      try {
+        const res = await Api.deleteRecent(m.id);
+        showToast(res.message);
+        await renderActivity();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
     };
     stack.appendChild(row);
   });
@@ -722,11 +800,21 @@ async function renderProfile() {
   const pr = prof.preferences;
   updateUndoBadge(prof.undo_depth);
 
+  let prefActors = [...(pr.preferred_actor_ids || [])];
+  let prefDirectors = [...(pr.preferred_director_ids || [])];
+
   const gChips = State.metadata.genres.map(g =>
     `<button class="chip ${(pr.preferred_genre_ids || []).includes(g.id) ? "selected" : ""}" data-pg="${g.id}">${esc(g.name)}</button>`
   ).join("");
   const mChips = State.metadata.moods.map(md =>
     `<button class="chip ${(pr.preferred_mood_ids || []).includes(md.id) ? "selected" : ""}" data-pm="${md.id}">${esc(md.name)}</button>`
+  ).join("");
+
+  const actorAddOpts = State.metadata.actors.map(a =>
+    `<option value="${a.id}">${esc(formatActorOptionLabel(a))}</option>`
+  ).join("");
+  const dirAddOpts = State.metadata.directors.map(d =>
+    `<option value="${d.id}">${esc(d.name)} [ID #${d.id}]</option>`
   ).join("");
 
   root.innerHTML = `
@@ -765,6 +853,24 @@ async function renderProfile() {
         <div class="chip-group">${mChips}</div>
       </div>
       <div class="form-grid" style="margin-bottom:12px;">
+        <div>
+          <div class="movie-meta" style="margin-bottom:5px;">Preferred Actors:</div>
+          <div style="display:flex;gap:6px;margin-bottom:6px;">
+            <select id="prefActorSel" style="flex:1;">${actorAddOpts}</select>
+            <button id="addPrefActorBtn" class="btn btn-sm btn-secondary" type="button">Add</button>
+          </div>
+          <div id="prefActorChips" class="chip-group"></div>
+        </div>
+        <div>
+          <div class="movie-meta" style="margin-bottom:5px;">Preferred Directors:</div>
+          <div style="display:flex;gap:6px;margin-bottom:6px;">
+            <select id="prefDirSel" style="flex:1;">${dirAddOpts}</select>
+            <button id="addPrefDirBtn" class="btn btn-sm btn-secondary" type="button">Add</button>
+          </div>
+          <div id="prefDirChips" class="chip-group"></div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-bottom:12px;">
         <label class="field">Default Min Rating
           <input id="prefMinRating" type="number" step="0.1" min="0" max="10" value="${pr.default_min_rating != null ? pr.default_min_rating : ""}" />
         </label>
@@ -795,6 +901,50 @@ async function renderProfile() {
     </div>
   `;
 
+  const renderPeoplePrefChips = () => {
+    const aWrap = document.getElementById("prefActorChips");
+    const dWrap = document.getElementById("prefDirChips");
+    aWrap.innerHTML = prefActors.map(id => {
+      const a = State.metadata.actors.find(x => x.id === id);
+      return `<button class="chip selected" data-rem-pa="${id}">${esc(a ? a.name : "#" + id)} &times;</button>`;
+    }).join("") || `<span class="movie-meta">None selected</span>`;
+    dWrap.innerHTML = prefDirectors.map(id => {
+      const d = State.metadata.directors.find(x => x.id === id);
+      return `<button class="chip selected" data-rem-pd="${id}">${esc(d ? d.name : "#" + id)} &times;</button>`;
+    }).join("") || `<span class="movie-meta">None selected</span>`;
+
+    aWrap.querySelectorAll("[data-rem-pa]").forEach(b => {
+      b.onclick = () => {
+        const id = Number(b.dataset.remPa);
+        prefActors = prefActors.filter(x => x !== id);
+        renderPeoplePrefChips();
+      };
+    });
+    dWrap.querySelectorAll("[data-rem-pd]").forEach(b => {
+      b.onclick = () => {
+        const id = Number(b.dataset.remPd);
+        prefDirectors = prefDirectors.filter(x => x !== id);
+        renderPeoplePrefChips();
+      };
+    });
+  };
+  renderPeoplePrefChips();
+
+  document.getElementById("addPrefActorBtn").onclick = () => {
+    const id = Number(document.getElementById("prefActorSel").value);
+    if (id && !prefActors.includes(id)) {
+      prefActors.push(id);
+      renderPeoplePrefChips();
+    }
+  };
+  document.getElementById("addPrefDirBtn").onclick = () => {
+    const id = Number(document.getElementById("prefDirSel").value);
+    if (id && !prefDirectors.includes(id)) {
+      prefDirectors.push(id);
+      renderPeoplePrefChips();
+    }
+  };
+
   root.querySelectorAll("[data-pg]").forEach(b => b.onclick = () => b.classList.toggle("selected"));
   root.querySelectorAll("[data-pm]").forEach(b => b.onclick = () => b.classList.toggle("selected"));
 
@@ -822,8 +972,8 @@ async function renderProfile() {
       await Api.updatePreferences({
         preferred_genre_ids: gIds,
         preferred_mood_ids: mIds,
-        preferred_actor_ids: pr.preferred_actor_ids || [],
-        preferred_director_ids: pr.preferred_director_ids || [],
+        preferred_actor_ids: prefActors,
+        preferred_director_ids: prefDirectors,
         default_min_rating: mr !== "" ? Number(mr) : null,
         default_max_runtime: rt !== "" ? Number(rt) : null,
         recent_history_limit: rl
@@ -849,6 +999,16 @@ async function renderProfile() {
   };
 }
 
+function navigateToTab(tab, updateHash = true) {
+  const target = VALID_TABS.includes(tab) ? tab : "discover";
+  State.activeTab = target;
+  if (updateHash && window.location.hash !== `#${target}`) {
+    window.location.hash = `#${target}`;
+    return;
+  }
+  renderCurrentTab();
+}
+
 async function renderCurrentTab() {
   document.querySelectorAll(".nav-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.tab === State.activeTab);
@@ -857,13 +1017,17 @@ async function renderCurrentTab() {
     v.classList.toggle("active", v.id === `view-${State.activeTab}`);
   });
 
-  if (State.activeTab === "discover") await renderDiscover();
-  else if (State.activeTab === "explore") await renderExplore();
-  else if (State.activeTab === "mymovies") await renderMyMovies();
-  else if (State.activeTab === "people") await renderPeople();
-  else if (State.activeTab === "connections") await renderConnections();
-  else if (State.activeTab === "activity") await renderActivity();
-  else if (State.activeTab === "profile") await renderProfile();
+  try {
+    if (State.activeTab === "discover") await renderDiscover();
+    else if (State.activeTab === "explore") await renderExplore();
+    else if (State.activeTab === "mymovies") await renderMyMovies();
+    else if (State.activeTab === "people") await renderPeople();
+    else if (State.activeTab === "connections") await renderConnections();
+    else if (State.activeTab === "activity") await renderActivity();
+    else if (State.activeTab === "profile") await renderProfile();
+  } catch (err) {
+    showToast(`Failed to load view: ${err.message}`, "error");
+  }
 }
 
 async function refreshUsersDropdown() {
@@ -882,24 +1046,45 @@ async function init() {
   State.metadata = await Api.getMetadata();
   await refreshUsersDropdown();
 
+  const initialHash = window.location.hash.replace(/^#/, "");
+  if (VALID_TABS.includes(initialHash)) {
+    State.activeTab = initialHash;
+  } else {
+    history.replaceState(null, "", "#discover");
+  }
+
   document.querySelectorAll(".nav-btn").forEach(btn => {
-    btn.onclick = () => { State.activeTab = btn.dataset.tab; renderCurrentTab(); };
+    btn.onclick = () => navigateToTab(btn.dataset.tab, true);
   });
-  document.getElementById("brandHome").onclick = () => { State.activeTab = "discover"; renderCurrentTab(); };
+  document.getElementById("brandHome").onclick = () => navigateToTab("discover", true);
+
+  window.addEventListener("hashchange", () => {
+    Modals.close();
+    const h = window.location.hash.replace(/^#/, "");
+    navigateToTab(VALID_TABS.includes(h) ? h : "discover", false);
+  });
 
   document.getElementById("activeUserSelect").onchange = async (e) => {
-    await Api.switchUser(Number(e.target.value));
-    const prof = await Api.getProfile();
-    updateUndoBadge(prof.undo_depth);
-    showToast(`Switched user to ${prof.user.display_name}`);
-    renderCurrentTab();
+    try {
+      await Api.switchUser(Number(e.target.value));
+      const prof = await Api.getProfile();
+      updateUndoBadge(prof.undo_depth);
+      showToast(`Switched user to ${prof.user.display_name}`);
+      await renderCurrentTab();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
 
   document.getElementById("undoBtn").onclick = async () => {
-    const res = await Api.undo();
-    updateUndoBadge(res.undo_depth);
-    showToast(res.message, res.undone ? "ok" : "error");
-    renderCurrentTab();
+    try {
+      const res = await Api.undo();
+      updateUndoBadge(res.undo_depth);
+      showToast(res.message, res.undone ? "ok" : "error");
+      await renderCurrentTab();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   };
 
   document.getElementById("modalCloseBtn").onclick = () => Modals.close();
